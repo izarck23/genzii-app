@@ -113,6 +113,7 @@ object FileUtils {
       extension in listOf("docx", "doc") || mimeType.contains("word") -> FileType.DOCX
       extension in listOf("pptx", "ppt") || mimeType.contains("presentation") -> FileType.PPTX
       extension in listOf("jpg", "jpeg", "png", "webp", "bmp", "gif") || mimeType.startsWith("image/") -> FileType.IMAGE
+      extension in listOf("mp4", "mkv", "webm", "3gp", "mov", "avi") || mimeType.startsWith("video/") -> FileType.VIDEO
       extension in listOf("mp3", "wav", "m4a", "aac", "ogg") || mimeType.startsWith("audio/") -> FileType.AUDIO
       extension in listOf("txt", "md", "csv", "json", "log", "xml") || mimeType.startsWith("text/") -> FileType.TXT
       else -> FileType.OTHER
@@ -218,8 +219,11 @@ object FileUtils {
           "Presentation file: $fileName\nContains slides and presentation outline."
         }
       }
+      FileType.VIDEO -> {
+        "Video File: $fileName\n[Video preserved in encrypted vault. Ready for playback]"
+      }
       FileType.AUDIO -> {
-        "Audio Document: $fileName\nDuration metadata and audio transcription notes."
+        "Audio Document: $fileName\n[Audio preserved in encrypted vault. Playback restricted to authorized external player]"
       }
       FileType.OTHER -> {
         readTextStream(context, uri).ifBlank {

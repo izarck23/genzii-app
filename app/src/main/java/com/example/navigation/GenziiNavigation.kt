@@ -241,15 +241,19 @@ fun GenziiNavGraph(
     modifier = modifier
   ) {
     composable(Screen.Splash.route) {
+      val navContext = androidx.compose.ui.platform.LocalContext.current
       SplashScreen(
         onFinishSplash = {
-          val activeUser = com.example.auth.FirebaseAuthManager.getCurrentlySignedInUser()
-          if (activeUser != null) {
+          val hasSession = com.example.auth.FirebaseAuthManager.isSessionActive(navContext)
+          if (hasSession) {
             navController.navigate(Screen.Dashboard.route) {
               popUpTo(Screen.Splash.route) { inclusive = true }
             }
           } else {
-            navController.navigate(Screen.Onboarding.route) {
+            val onboardingCompleted = com.example.auth.FirebaseAuthManager.isOnboardingCompleted(navContext) ||
+              com.example.data.GenziiRepository.isOnboardingCompleted()
+            val target = if (onboardingCompleted) Screen.Login.route else Screen.Onboarding.route
+            navController.navigate(target) {
               popUpTo(Screen.Splash.route) { inclusive = true }
             }
           }
@@ -258,8 +262,11 @@ fun GenziiNavGraph(
     }
 
     composable(Screen.Onboarding.route) {
+      val navContext = androidx.compose.ui.platform.LocalContext.current
       OnboardingScreen(
         onFinishOnboarding = {
+          com.example.auth.FirebaseAuthManager.setOnboardingCompleted(navContext, true)
+          com.example.data.GenziiRepository.setOnboardingCompleted(true)
           navController.navigate(Screen.Login.route) {
             popUpTo(Screen.Onboarding.route) { inclusive = true }
           }
@@ -443,7 +450,7 @@ fun GenziiNavGraph(
           navController.navigate(Screen.Premium.route)
         },
         onLogout = {
-          com.example.auth.FirebaseAuthManager.signOut()
+          com.example.auth.FirebaseAuthManager.signOut(navController.context)
           navController.navigate(Screen.Login.route) {
             popUpTo(0) { inclusive = true }
           }
@@ -526,7 +533,7 @@ fun GenziiNavGraph(
         onNavigateToProfile = { navController.navigate(Screen.Profile.route) },
         onNavigateToPremium = { navController.navigate(Screen.Premium.route) },
         onLogout = {
-          com.example.auth.FirebaseAuthManager.signOut()
+          com.example.auth.FirebaseAuthManager.signOut(navController.context)
           navController.navigate(Screen.Login.route) {
             popUpTo(0) { inclusive = true }
           }

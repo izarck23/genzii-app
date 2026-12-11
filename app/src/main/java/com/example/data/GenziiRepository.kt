@@ -60,6 +60,16 @@ object GenziiRepository {
       if (savedPhoto != null) {
         _userProfile.update { it.copy(photoUrl = savedPhoto) }
       }
+      val savedEmail = prefs?.getString("saved_user_email", null)
+      val savedName = prefs?.getString("saved_user_name", null)
+      if (!savedEmail.isNullOrBlank()) {
+        _userProfile.update {
+          it.copy(
+            email = savedEmail,
+            name = if (!savedName.isNullOrBlank()) savedName else it.name
+          )
+        }
+      }
       val savedOcrUses = prefs?.getInt("saved_ocr_uses", 4) ?: 4
       _ocrUsesRemaining.value = savedOcrUses
     } catch (e: Exception) {}
@@ -272,15 +282,18 @@ object GenziiRepository {
     localFilePath: String? = null,
     uriString: String? = null,
     pageCount: Int = 1,
+    sizeBytes: Long = 0L,
     createdAt: Long = System.currentTimeMillis()
   ): DocumentItem {
     isDeactivated = false
     val sizeKb = (content.length * 1.5).toInt().coerceAtLeast(12)
     val sizeStr = if (sizeKb > 1024) "${String.format("%.1f", sizeKb / 1024.0)} MB" else "$sizeKb KB"
+    val actualSizeBytes = if (sizeBytes > 0L) sizeBytes else (sizeKb * 1024L)
     val newDoc = DocumentItem(
       id = "doc-${UUID.randomUUID()}",
       name = if (name.contains(".")) name else "$name.${type.name.lowercase()}",
       sizeFormatted = sizeStr,
+      sizeBytes = actualSizeBytes,
       type = type,
       folder = folder,
       category = category.ifBlank { "Academic" },
@@ -515,6 +528,7 @@ object GenziiRepository {
       id = "doc-${UUID.randomUUID().toString().take(8)}",
       name = name,
       sizeFormatted = sizeFormatted,
+      sizeBytes = sizeBytes,
       type = fileType,
       folder = folder,
       category = category.ifBlank { "Academic" },
@@ -867,6 +881,48 @@ object GenziiRepository {
         photoUrl = photoUrl ?: it.photoUrl
       )
     }
+    try {
+      appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        ?.edit()
+        ?.putString("saved_user_email", email)
+        ?.putString("saved_user_name", name)
+        ?.putString("saved_photo_url", photoUrl ?: "")
+        ?.putBoolean("is_signed_in", true)
+        ?.apply()
+    } catch (_: Exception) {}
+  }
+
+  fun signOut() {
+    _userProfile.update {
+      UserProfile(
+        name = "Guest User",
+        email = "guest@genzii.app",
+        role = "Free Member"
+      )
+    }
+    try {
+      appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        ?.edit()
+        ?.remove("saved_user_email")
+        ?.remove("saved_user_name")
+        ?.remove("saved_photo_url")
+        ?.putBoolean("is_signed_in", false)
+        ?.apply()
+    } catch (_: Exception) {}
+  }
+
+  fun isOnboardingCompleted(): Boolean {
+    val prefs = appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return prefs?.getBoolean("onboarding_completed", false) ?: false
+  }
+
+  fun setOnboardingCompleted(completed: Boolean = true) {
+    try {
+      appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        ?.edit()
+        ?.putBoolean("onboarding_completed", completed)
+        ?.apply()
+    } catch (_: Exception) {}
   }
 
   fun setThemeMode(mode: ThemeMode) {

@@ -97,4 +97,27 @@ class FirebaseAuthTest {
     assertTrue("Key error message must not expose project ID", !keyMsg.contains("genzii-5413c"))
     assertTrue("Key error message must not expose Firebase internals", !keyMsg.contains("Firebase"))
   }
+
+  @Test
+  fun testSessionPersistenceAndRestoration() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    FirebaseAuthManager.clearSession(context)
+    assertEquals(false, FirebaseAuthManager.isSessionActive(context))
+
+    FirebaseAuthManager.persistSession(context, "uid_12345", "test@genzii.app", "Test Scholar", "https://photo.url")
+    assertEquals(true, FirebaseAuthManager.isSessionActive(context))
+
+    FirebaseAuthManager.clearSession(context)
+    assertEquals(false, FirebaseAuthManager.isSessionActive(context))
+  }
+
+  @Test
+  fun testOnboardingCompletedPersistence() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    FirebaseAuthManager.setOnboardingCompleted(context, false)
+    assertEquals(false, FirebaseAuthManager.isOnboardingCompleted(context))
+
+    FirebaseAuthManager.setOnboardingCompleted(context, true)
+    assertEquals(true, FirebaseAuthManager.isOnboardingCompleted(context))
+  }
 }

@@ -1,7 +1,7 @@
 package com.example.model
 
 enum class FileType {
-  PDF, DOCX, PPTX, TXT, IMAGE, AUDIO, OTHER
+  PDF, DOCX, PPTX, TXT, IMAGE, VIDEO, AUDIO, OTHER
 }
 
 enum class DocumentCategory(val label: String, val colorHex: Long) {
@@ -23,6 +23,7 @@ data class DocumentItem(
   val id: String,
   val name: String,
   val sizeFormatted: String = "0 B",
+  val sizeBytes: Long = 0L,
   val type: FileType,
   val folder: String = "Vault",
   val category: String = "Academic",
@@ -68,6 +69,7 @@ data class DocumentItem(
           FileType.PPTX -> "Lecture_Slides"
           FileType.TXT -> "Vault_Note"
           FileType.IMAGE -> "Scanned_Image"
+          FileType.VIDEO -> "Recorded_Video"
           FileType.AUDIO -> "Lecture_Audio"
           FileType.OTHER -> "Encrypted_File"
         }
@@ -76,6 +78,7 @@ data class DocumentItem(
           FileType.PDF -> "pdf"
           FileType.DOCX -> "docx"
           FileType.IMAGE -> "jpg"
+          FileType.VIDEO -> "mp4"
           FileType.TXT -> "txt"
           FileType.PPTX -> "pptx"
           FileType.AUDIO -> "mp3"
@@ -88,10 +91,12 @@ data class DocumentItem(
 }
 
 enum class DocumentSortOrder(val id: String, val displayName: String, val shortLabel: String) {
-  DATE_NEWEST("date_desc", "Date Created (Newest First)", "Date (Newest)"),
-  DATE_OLDEST("date_asc", "Date Created (Oldest First)", "Date (Oldest)"),
-  NAME_AZ("name_asc", "Alphabetical (A–Z)", "Name (A–Z)"),
-  NAME_ZA("name_desc", "Alphabetical (Z–A)", "Name (Z–A)");
+  DATE_NEWEST("date_desc", "Date (Newest First)", "Date (Newest)"),
+  DATE_OLDEST("date_asc", "Date (Oldest First)", "Date (Oldest)"),
+  NAME_AZ("name_asc", "Name (A to Z)", "Name (A–Z)"),
+  NAME_ZA("name_desc", "Name (Z to A)", "Name (Z–A)"),
+  SIZE_LARGEST("size_desc", "File Size (Largest First)", "Size (Largest)"),
+  SIZE_SMALLEST("size_asc", "File Size (Smallest First)", "Size (Smallest)");
 
   companion object {
     fun fromId(id: String?): DocumentSortOrder {

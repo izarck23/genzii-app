@@ -60,8 +60,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import com.example.ui.components.DocumentThumbnailView
 import com.example.ui.components.FileTypeIcon
 import com.example.ui.components.GenziiTopBar
+import com.example.ui.components.RealVideoPlayer
+import com.example.ui.components.StandaloneAudioFileCard
 import com.example.ui.theme.*
 import com.example.util.PdfExportManager
+import com.example.util.StoragePermissionManager
+import com.example.util.StoragePermissionRationaleDialog
+import com.example.util.StoragePermissionPermanentlyDeniedDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,6 +75,18 @@ private fun isImageExtension(name: String): Boolean {
   val lower = name.lowercase()
   return lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") ||
       lower.endsWith(".webp") || lower.endsWith(".bmp") || lower.endsWith(".gif")
+}
+
+private fun isVideoExtension(name: String): Boolean {
+  val lower = name.lowercase()
+  return lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") ||
+      lower.endsWith(".mov") || lower.endsWith(".3gp") || lower.endsWith(".avi")
+}
+
+private fun isAudioExtension(name: String): Boolean {
+  val lower = name.lowercase()
+  return lower.endsWith(".mp3") || lower.endsWith(".wav") || lower.endsWith(".m4a") ||
+      lower.endsWith(".aac") || lower.endsWith(".ogg") || lower.endsWith(".flac")
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -107,6 +124,26 @@ fun VaultScreen(
   var selectedCategoryFilter by remember { mutableStateOf("All") }
   val categoryFilters = listOf("All", "Academic", "Personal", "Legal", "Research", "Financial")
 
+  // Storage permission handling
+  var showStorageRationaleDialog by remember { mutableStateOf(false) }
+  var showStoragePermanentlyDeniedDialog by remember { mutableStateOf(false) }
+  var hasStoragePermission by remember {
+    mutableStateOf(StoragePermissionManager.hasStoragePermission(context))
+  }
+
+  val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+  DisposableEffect(lifecycleOwner) {
+    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+      if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        hasStoragePermission = StoragePermissionManager.hasStoragePermission(context)
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+    }
+  }
+
   // Cancel multi-selection on system back press
   BackHandler(enabled = isSelectionMode) {
     isSelectionMode = false
@@ -135,15 +172,34 @@ fun VaultScreen(
     }
   }
 
-  val filters = listOf("All Files", "Documents", "Images", "Notes")
+  val storagePermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+    contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+  ) { permissions ->
+    val allGranted = permissions.values.all { it }
+    hasStoragePermission = allGranted
+    if (allGranted) {
+      filePickerLauncher.launch(arrayOf("*/*"))
+    } else {
+      val activity = context as? android.app.Activity
+      if (activity != null && StoragePermissionManager.isPermanentlyDenied(activity)) {
+        showStoragePermanentlyDeniedDialog = true
+      } else {
+        Toast.makeText(context, "Storage permission is needed to import local files", Toast.LENGTH_SHORT).show()
+      }
+    }
+  }
+
+  val filters = listOf("All Files", "Documents", "Images", "Videos", "Audio", "Notes")
 
   val filteredDocuments = remember(documents, searchQuery, selectedFilter, selectedCategoryFilter, sortOrder) {
     val filtered = documents.filter { doc ->
       val matchesQuery = searchQuery.isBlank() || doc.name.contains(searchQuery, ignoreCase = true) || doc.folder.contains(searchQuery, ignoreCase = true)
       val matchesFilter = when (selectedFilter) {
-        "Documents" -> doc.type == FileType.PDF || doc.type == FileType.DOCX || doc.type == FileType.PPTX
-        "Images" -> doc.type == FileType.IMAGE
-        "Notes" -> doc.type == FileType.TXT
+        "Documents" -> doc.type == FileType.PDF || doc.type == FileType.DOCX || doc.type == FileType.PPTX || doc.name.endsWith(".pdf", true) || doc.name.endsWith(".docx", true)
+        "Images" -> doc.type == FileType.IMAGE || isImageExtension(doc.name)
+        "Videos" -> doc.type == FileType.VIDEO || isVideoExtension(doc.name)
+        "Audio" -> doc.type == FileType.AUDIO || isAudioExtension(doc.name)
+        "Notes" -> doc.type == FileType.TXT || doc.name.endsWith(".txt", true) || doc.name.endsWith(".md", true)
         else -> true
       }
       val matchesCategory = selectedCategoryFilter == "All" || doc.category.equals(selectedCategoryFilter, ignoreCase = true)
@@ -154,6 +210,8 @@ fun VaultScreen(
       DocumentSortOrder.DATE_OLDEST -> filtered.sortedBy { it.createdAt }
       DocumentSortOrder.NAME_AZ -> filtered.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
       DocumentSortOrder.NAME_ZA -> filtered.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name })
+      DocumentSortOrder.SIZE_LARGEST -> filtered.sortedByDescending { it.sizeBytes }
+      DocumentSortOrder.SIZE_SMALLEST -> filtered.sortedBy { it.sizeBytes }
     }
   }
 
@@ -707,6 +765,7 @@ fun VaultScreen(
                     val icon = when (order) {
                       DocumentSortOrder.DATE_NEWEST, DocumentSortOrder.DATE_OLDEST -> Icons.Outlined.Schedule
                       DocumentSortOrder.NAME_AZ, DocumentSortOrder.NAME_ZA -> Icons.Outlined.SortByAlpha
+                      DocumentSortOrder.SIZE_LARGEST, DocumentSortOrder.SIZE_SMALLEST -> Icons.Outlined.Storage
                     }
                     Icon(
                       imageVector = icon,
@@ -863,14 +922,20 @@ fun VaultScreen(
                 .fillMaxWidth()
                 .clickable {
                   showAddFileDialog = false
-                  filePickerLauncher.launch(
-                    arrayOf(
-                      "application/pdf",
-                      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                      "text/plain",
-                      "image/*"
+                  if (StoragePermissionManager.hasStoragePermission(context)) {
+                    filePickerLauncher.launch(
+                      arrayOf(
+                        "application/pdf",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        "text/plain",
+                        "image/*",
+                        "video/*",
+                        "audio/*"
+                      )
                     )
-                  )
+                  } else {
+                    showStorageRationaleDialog = true
+                  }
                 },
               shape = RoundedCornerShape(12.dp)
             ) {
@@ -943,6 +1008,34 @@ fun VaultScreen(
             Text("Cancel")
           }
         }
+      )
+    }
+
+    if (showStorageRationaleDialog) {
+      StoragePermissionRationaleDialog(
+        onGrantPermission = {
+          showStorageRationaleDialog = false
+          storagePermissionLauncher.launch(StoragePermissionManager.getRequiredStoragePermissions())
+        },
+        onUseSystemPicker = {
+          showStorageRationaleDialog = false
+          filePickerLauncher.launch(arrayOf("*/*"))
+        },
+        onDismiss = { showStorageRationaleDialog = false }
+      )
+    }
+
+    if (showStoragePermanentlyDeniedDialog) {
+      StoragePermissionPermanentlyDeniedDialog(
+        onOpenSettings = {
+          showStoragePermanentlyDeniedDialog = false
+          StoragePermissionManager.openAppSettings(context)
+        },
+        onUseSystemPicker = {
+          showStoragePermanentlyDeniedDialog = false
+          filePickerLauncher.launch(arrayOf("*/*"))
+        },
+        onDismiss = { showStoragePermanentlyDeniedDialog = false }
       )
     }
 
@@ -1644,6 +1737,8 @@ fun FilePreviewScreen(
         DocumentSortOrder.DATE_OLDEST -> targetList.sortedBy { it.createdAt }
         DocumentSortOrder.NAME_AZ -> targetList.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
         DocumentSortOrder.NAME_ZA -> targetList.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name })
+        DocumentSortOrder.SIZE_LARGEST -> targetList.sortedByDescending { it.sizeBytes }
+        DocumentSortOrder.SIZE_SMALLEST -> targetList.sortedBy { it.sizeBytes }
       }
     } else {
       val inFolderDocs = documents.filter { it.folder.equals(initialDoc.folder, ignoreCase = true) }
@@ -1653,6 +1748,8 @@ fun FilePreviewScreen(
         DocumentSortOrder.DATE_OLDEST -> targetList.sortedBy { it.createdAt }
         DocumentSortOrder.NAME_AZ -> targetList.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
         DocumentSortOrder.NAME_ZA -> targetList.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name })
+        DocumentSortOrder.SIZE_LARGEST -> targetList.sortedByDescending { it.sizeBytes }
+        DocumentSortOrder.SIZE_SMALLEST -> targetList.sortedBy { it.sizeBytes }
       }
     }
   }
@@ -2248,6 +2345,8 @@ fun VaultFolderViewScreen(
       DocumentSortOrder.DATE_OLDEST -> folderDocs.sortedBy { it.createdAt }
       DocumentSortOrder.NAME_AZ -> folderDocs.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
       DocumentSortOrder.NAME_ZA -> folderDocs.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name })
+      DocumentSortOrder.SIZE_LARGEST -> folderDocs.sortedByDescending { it.sizeBytes }
+      DocumentSortOrder.SIZE_SMALLEST -> folderDocs.sortedBy { it.sizeBytes }
     }
   }
 
@@ -2428,6 +2527,7 @@ fun VaultFolderViewScreen(
                     val icon = when (order) {
                       DocumentSortOrder.DATE_NEWEST, DocumentSortOrder.DATE_OLDEST -> Icons.Outlined.Schedule
                       DocumentSortOrder.NAME_AZ, DocumentSortOrder.NAME_ZA -> Icons.Outlined.SortByAlpha
+                      DocumentSortOrder.SIZE_LARGEST, DocumentSortOrder.SIZE_SMALLEST -> Icons.Outlined.Storage
                     }
                     Icon(
                       imageVector = icon,
@@ -2750,6 +2850,63 @@ fun RealDocumentViewer(
     }
 
     when {
+      (doc.type == FileType.VIDEO || isVideoExtension(doc.name)) -> {
+        RealVideoPlayer(
+          videoFile = resolvedLocalFile,
+          videoUriString = doc.uriString,
+          videoName = doc.displayName,
+          modifier = modifier
+        )
+      }
+      (doc.type == FileType.AUDIO || isAudioExtension(doc.name)) -> {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+          type = "audio/*"
+          if (resolvedLocalFile != null && resolvedLocalFile.exists()) {
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+              context,
+              "${context.packageName}.fileprovider",
+              resolvedLocalFile
+            )
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          } else if (!doc.uriString.isNullOrBlank()) {
+            putExtra(Intent.EXTRA_STREAM, android.net.Uri.parse(doc.uriString))
+          }
+        }
+        val openIntent = Intent(Intent.ACTION_VIEW).apply {
+          if (resolvedLocalFile != null && resolvedLocalFile.exists()) {
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+              context,
+              "${context.packageName}.fileprovider",
+              resolvedLocalFile
+            )
+            setDataAndType(uri, "audio/*")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          } else if (!doc.uriString.isNullOrBlank()) {
+            setDataAndType(android.net.Uri.parse(doc.uriString), "audio/*")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+        }
+        StandaloneAudioFileCard(
+          doc = doc,
+          onShare = {
+            try {
+              context.startActivity(Intent.createChooser(shareIntent, "Share Audio"))
+            } catch (_: Exception) {
+              Toast.makeText(context, "No app available to share audio", Toast.LENGTH_SHORT).show()
+            }
+          },
+          onOpenExternal = {
+            try {
+              context.startActivity(openIntent)
+            } catch (_: Exception) {
+              Toast.makeText(context, "No external audio player app found on device", Toast.LENGTH_SHORT).show()
+            }
+          },
+          onDelete = { GenziiRepository.deleteDocument(doc.id) },
+          modifier = modifier
+        )
+      }
       doc.type == FileType.PDF && resolvedLocalFile != null -> {
         RealPdfViewer(
           file = resolvedLocalFile,
@@ -2757,7 +2914,7 @@ fun RealDocumentViewer(
           modifier = modifier
         )
       }
-      doc.type == FileType.IMAGE -> {
+      doc.type == FileType.IMAGE || isImageExtension(doc.name) -> {
         RealImageViewer(
           doc = doc,
           resolvedFile = resolvedLocalFile,
@@ -2771,6 +2928,8 @@ fun RealDocumentViewer(
           content = doc.content,
           fileType = doc.type,
           fileName = doc.name,
+          localFile = resolvedLocalFile,
+          uriString = doc.uriString,
           modifier = modifier
         )
       }
@@ -3346,8 +3505,17 @@ fun RealTextDocumentViewer(
   content: String,
   fileType: FileType,
   fileName: String,
+  localFile: File? = null,
+  uriString: String? = null,
   modifier: Modifier = Modifier
 ) {
+  val context = LocalContext.current
+  val isUnsupportedFormat = fileType == FileType.OTHER ||
+      (content.isBlank() && fileType != FileType.TXT) ||
+      content.startsWith("[Binary") ||
+      fileName.endsWith(".bin", true) ||
+      fileName.endsWith(".dat", true)
+
   Card(
     shape = RoundedCornerShape(16.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -3380,7 +3548,7 @@ fun RealTextDocumentViewer(
         }
         val words = remember(content) { content.split(Regex("\\s+")).count { it.isNotBlank() } }
         Text(
-          text = "$words words • ${content.length} chars",
+          text = if (isUnsupportedFormat) "External Format" else "$words words • ${content.length} chars",
           fontSize = 11.sp,
           color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -3389,18 +3557,132 @@ fun RealTextDocumentViewer(
       HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
       Spacer(modifier = Modifier.height(10.dp))
 
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .verticalScroll(rememberScrollState())
-      ) {
-        Text(
-          text = content.ifBlank { "Document is empty." },
-          fontFamily = PoppinsFontFamily,
-          fontSize = 14.sp,
-          lineHeight = 22.sp,
-          color = MaterialTheme.colorScheme.onBackground
-        )
+      if (isUnsupportedFormat) {
+        Column(
+          modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center
+        ) {
+          Box(
+            modifier = Modifier
+              .size(64.dp)
+              .clip(CircleShape)
+              .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.InsertDriveFile,
+              contentDescription = null,
+              tint = GenziiPurple,
+              modifier = Modifier.size(36.dp)
+            )
+          }
+
+          Spacer(modifier = Modifier.height(16.dp))
+
+          Text(
+            text = "Internal Preview Unavailable",
+            fontFamily = PoppinsFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 15.sp,
+            color = MaterialTheme.colorScheme.onBackground
+          )
+
+          Spacer(modifier = Modifier.height(6.dp))
+
+          Text(
+            text = "This file format (${fileName.substringAfterLast('.', fileType.name)}) cannot be displayed natively inside Genzii. Your file is safely preserved in the encrypted enclave. You can open it in an external application or export it below.",
+            fontFamily = PoppinsFontFamily,
+            fontSize = 12.5.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            lineHeight = 18.sp
+          )
+
+          Spacer(modifier = Modifier.height(20.dp))
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            OutlinedButton(
+              onClick = {
+                try {
+                  val intent = Intent(Intent.ACTION_VIEW).apply {
+                    if (localFile != null && localFile.exists()) {
+                      val uri = androidx.core.content.FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        localFile
+                      )
+                      setDataAndType(uri, "*/*")
+                      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    } else if (!uriString.isNullOrBlank()) {
+                      setDataAndType(android.net.Uri.parse(uriString), "*/*")
+                      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                  }
+                  context.startActivity(Intent.createChooser(intent, "Open with..."))
+                } catch (_: Exception) {
+                  Toast.makeText(context, "No compatible application found on device", Toast.LENGTH_SHORT).show()
+                }
+              },
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.weight(1f)
+            ) {
+              Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp), tint = GenziiPurple)
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Open With", fontSize = 13.sp, color = GenziiPurple)
+            }
+
+            Button(
+              onClick = {
+                try {
+                  val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "*/*"
+                    if (localFile != null && localFile.exists()) {
+                      val uri = androidx.core.content.FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        localFile
+                      )
+                      putExtra(Intent.EXTRA_STREAM, uri)
+                      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    } else if (!uriString.isNullOrBlank()) {
+                      putExtra(Intent.EXTRA_STREAM, android.net.Uri.parse(uriString))
+                    }
+                  }
+                  context.startActivity(Intent.createChooser(shareIntent, "Share / Export File"))
+                } catch (_: Exception) {
+                  Toast.makeText(context, "Unable to share file", Toast.LENGTH_SHORT).show()
+                }
+              },
+              colors = ButtonDefaults.buttonColors(containerColor = GenziiPurple),
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.weight(1f)
+            ) {
+              Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Share", fontSize = 13.sp)
+            }
+          }
+        }
+      } else {
+        Column(
+          modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+        ) {
+          Text(
+            text = content.ifBlank { "Document is empty." },
+            fontFamily = PoppinsFontFamily,
+            fontSize = 14.sp,
+            lineHeight = 22.sp,
+            color = MaterialTheme.colorScheme.onBackground
+          )
+        }
       }
     }
   }

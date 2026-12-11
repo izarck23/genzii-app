@@ -46,6 +46,16 @@ object FirebaseAuthManager {
   const val FIREBASE_APP_ID = "1:1019503501273:android:763697d0bb7603ad8983c8"
   const val FIREBASE_WEB_CLIENT_ID = "1019503501273-973vt0brt0u26mgqsk6hli1imlsspb66.apps.googleusercontent.com"
 
+  private const val PREFS_SESSION = "genzii_auth_session"
+  private const val KEY_SESSION_ACTIVE = "session_active"
+  private const val KEY_SESSION_UID = "session_uid"
+  private const val KEY_SESSION_EMAIL = "session_email"
+  private const val KEY_SESSION_NAME = "session_name"
+  private const val KEY_SESSION_PHOTO = "session_photo"
+  private const val KEY_ONBOARDING_DONE = "onboarding_completed"
+
+  private var appContext: Context? = null
+
   private val _currentUser = MutableStateFlow<FirebaseUser?>(null)
   val currentUser: StateFlow<FirebaseUser?> = _currentUser.asStateFlow()
 
@@ -65,20 +75,112 @@ object FirebaseAuthManager {
 
   private var isInitialized = false
 
+  fun isSessionActive(context: Context? = null): Boolean {
+    val ctx = context ?: appContext
+    if (ctx != null) {
+      val prefs = ctx.getSharedPreferences(PREFS_SESSION, Context.MODE_PRIVATE)
+      val hasLocalSession = prefs.getBoolean(KEY_SESSION_ACTIVE, false)
+      val hasFirebaseUser = auth?.currentUser != null
+      return hasFirebaseUser || hasLocalSession
+    }
+    return auth?.currentUser != null || _isUserLoggedIn.value
+  }
+
+  fun isOnboardingCompleted(context: Context? = null): Boolean {
+    val ctx = context ?: appContext ?: return false
+    val prefs = ctx.getSharedPreferences(PREFS_SESSION, Context.MODE_PRIVATE)
+    return prefs.getBoolean(KEY_ONBOARDING_DONE, false)
+  }
+
+  fun setOnboardingCompleted(context: Context? = null, completed: Boolean = true) {
+    val ctx = context ?: appContext ?: return
+    ctx.getSharedPreferences(PREFS_SESSION, Context.MODE_PRIVATE)
+      .edit()
+      .putBoolean(KEY_ONBOARDING_DONE, completed)
+      .apply()
+  }
+
+  fun persistSession(
+    context: Context? = null,
+    uid: String,
+    email: String,
+    name: String,
+    photoUrl: String? = null
+  ) {
+    val ctx = context ?: appContext
+    if (ctx != null) {
+      ctx.getSharedPreferences(PREFS_SESSION, Context.MODE_PRIVATE)
+        .edit()
+        .putBoolean(KEY_SESSION_ACTIVE, true)
+        .putString(KEY_SESSION_UID, uid)
+        .putString(KEY_SESSION_EMAIL, email)
+        .putString(KEY_SESSION_NAME, name)
+        .putString(KEY_SESSION_PHOTO, photoUrl ?: "")
+        .putBoolean(KEY_ONBOARDING_DONE, true)
+        .apply()
+    }
+    _isUserLoggedIn.value = true
+  }
+
+  fun clearSession(context: Context? = null) {
+    val ctx = context ?: appContext
+    if (ctx != null) {
+      ctx.getSharedPreferences(PREFS_SESSION, Context.MODE_PRIVATE)
+        .edit()
+        .putBoolean(KEY_SESSION_ACTIVE, false)
+        .remove(KEY_SESSION_UID)
+        .remove(KEY_SESSION_EMAIL)
+        .remove(KEY_SESSION_NAME)
+        .remove(KEY_SESSION_PHOTO)
+        .apply()
+    }
+    _currentUser.value = null
+    _isUserLoggedIn.value = false
+    _authError.value = null
+  }
+
   fun init(context: Context) {
+    appContext = context.applicationContext
     if (isInitialized) return
     isInitialized = true
+
+    // Restore cached session immediately on startup to prevent login screen flicker
+    val prefs = context.getSharedPreferences(PREFS_SESSION, Context.MODE_PRIVATE)
+    val wasActive = prefs.getBoolean(KEY_SESSION_ACTIVE, false)
+    val savedEmail = prefs.getString(KEY_SESSION_EMAIL, "") ?: ""
+    val savedName = prefs.getString(KEY_SESSION_NAME, "") ?: ""
+    val savedPhoto = prefs.getString(KEY_SESSION_PHOTO, null)?.takeIf { it.isNotBlank() }
+
+    if (wasActive && savedEmail.isNotBlank()) {
+      _isUserLoggedIn.value = true
+      GenziiRepository.signIn(savedEmail, savedName.ifBlank { "Genzii Member" }, savedPhoto)
+    }
+
     try {
+      val directUser = auth?.currentUser
+      if (directUser != null) {
+        _currentUser.value = directUser
+        _isUserLoggedIn.value = true
+        val displayName = directUser.displayName?.takeIf { it.isNotBlank() }
+          ?: directUser.email?.substringBefore("@")
+          ?: savedName.ifBlank { "Genzii Member" }
+        val email = directUser.email ?: savedEmail
+        val photo = directUser.photoUrl?.toString() ?: savedPhoto
+        persistSession(context, directUser.uid, email, displayName, photo)
+        GenziiRepository.signIn(email, displayName, photo)
+      }
+
       auth?.addAuthStateListener { firebaseAuth ->
         val user = firebaseAuth.currentUser
         _currentUser.value = user
-        _isUserLoggedIn.value = user != null
         if (user != null) {
+          _isUserLoggedIn.value = true
           val displayName = user.displayName?.takeIf { it.isNotBlank() }
             ?: user.email?.substringBefore("@")
-            ?: "Genzii Member"
-          val email = user.email ?: ""
-          val photoUrl = user.photoUrl?.toString()
+            ?: savedName.ifBlank { "Genzii Member" }
+          val email = user.email ?: savedEmail
+          val photoUrl = user.photoUrl?.toString() ?: savedPhoto
+          persistSession(context, user.uid, email, displayName, photoUrl)
           GenziiRepository.signIn(email, displayName, photoUrl)
           kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             try {
@@ -87,6 +189,8 @@ object FirebaseAuthManager {
               Log.w(TAG, "Profile sync on auth state change failed: ${e.message}")
             }
           }
+        } else if (!wasActive) {
+          _isUserLoggedIn.value = false
         }
       }
       auth?.addIdTokenListener(FirebaseAuth.IdTokenListener { fbAuth ->
@@ -137,6 +241,7 @@ object FirebaseAuthManager {
           .filter { it.isNotBlank() }
           .joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
       val photoUrl = user.photoUrl?.toString()
+      persistSession(appContext, user.uid, cleanEmail, displayName, photoUrl)
       GenziiRepository.signIn(cleanEmail, displayName, photoUrl)
 
       AuthResult.Success(user)
@@ -188,6 +293,7 @@ object FirebaseAuthManager {
 
       _currentUser.value = user
       _isUserLoggedIn.value = true
+      persistSession(appContext, user.uid, cleanEmail, cleanName, null)
       GenziiRepository.signIn(cleanEmail, cleanName)
 
       AuthResult.Success(user)
@@ -351,6 +457,7 @@ object FirebaseAuthManager {
           ?: "Google User"
         val email = user.email ?: ""
         val photoUrl = user.photoUrl?.toString()
+        persistSession(appContext, user.uid, email, name, photoUrl)
         GenziiRepository.signIn(email, name, photoUrl)
 
         AuthResult.Success(user)
@@ -365,17 +472,11 @@ object FirebaseAuthManager {
     }
   }
 
-  fun signOut() {
+  fun signOut(context: Context? = null) {
     try {
       auth?.signOut()
-      _currentUser.value = null
-      _isUserLoggedIn.value = false
-      _authError.value = null
-      GenziiRepository.updateProfile(
-        name = "Guest User",
-        email = "guest@genzii.app",
-        role = "Free Member"
-      )
+      clearSession(context ?: appContext)
+      GenziiRepository.signOut()
     } catch (e: Exception) {
       Log.e(TAG, "signOut failed: ${e.message}", e)
     }

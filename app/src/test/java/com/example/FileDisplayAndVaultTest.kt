@@ -173,6 +173,63 @@ class FileDisplayAndVaultTest {
     assertEquals("Zeta_Paper.pdf", za[0].name)
     assertEquals("Middle_Notes.txt", za[1].name)
     assertEquals("Alpha_Study.pdf", za[2].name)
+
+    // 5. File Size (Largest First) & File Size (Smallest First)
+    val docSmall = docOld.copy(sizeBytes = 100L)
+    val docLarge = docMid.copy(sizeBytes = 5000L)
+    val docMedium = docNew.copy(sizeBytes = 1500L)
+    val docsWithSize = listOf(docSmall, docLarge, docMedium)
+
+    val largestFirst = docsWithSize.sortedByDescending { it.sizeBytes }
+    assertEquals(5000L, largestFirst[0].sizeBytes)
+    assertEquals(1500L, largestFirst[1].sizeBytes)
+    assertEquals(100L, largestFirst[2].sizeBytes)
+
+    val smallestFirst = docsWithSize.sortedBy { it.sizeBytes }
+    assertEquals(100L, smallestFirst[0].sizeBytes)
+    assertEquals(1500L, smallestFirst[1].sizeBytes)
+    assertEquals(5000L, smallestFirst[2].sizeBytes)
+  }
+
+  @Test
+  fun testVideoAndAudioFileTypeAttributes() {
+    val dummyVideo = File(context.filesDir, "lecture.mp4").apply {
+      writeBytes(ByteArray(2048) { 0x55 })
+    }
+    val videoDoc = GenziiRepository.addImportedDocument(
+      name = "lecture.mp4",
+      sizeFormatted = "2.0 KB",
+      sizeBytes = dummyVideo.length(),
+      fileType = FileType.VIDEO,
+      content = "Video file lecture.mp4",
+      folder = "Vault",
+      localFilePath = dummyVideo.absolutePath,
+      pageCount = 1
+    )
+    assertEquals(FileType.VIDEO, videoDoc.type)
+    assertEquals(2048L, videoDoc.sizeBytes)
+
+    val dummyAudio = File(context.filesDir, "audio_note.mp3").apply {
+      writeBytes(ByteArray(1024) { 0x33 })
+    }
+    val audioDoc = GenziiRepository.addImportedDocument(
+      name = "audio_note.mp3",
+      sizeFormatted = "1.0 KB",
+      sizeBytes = dummyAudio.length(),
+      fileType = FileType.AUDIO,
+      content = "Audio file audio_note.mp3",
+      folder = "Vault",
+      localFilePath = dummyAudio.absolutePath,
+      pageCount = 1
+    )
+    assertEquals(FileType.AUDIO, audioDoc.type)
+    assertEquals(1024L, audioDoc.sizeBytes)
+  }
+
+  @Test
+  fun testStoragePermissionManagerRequirements() {
+    val permissions = com.example.util.StoragePermissionManager.getRequiredStoragePermissions()
+    assertTrue(permissions.isNotEmpty())
   }
 
   @Test

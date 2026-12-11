@@ -54,10 +54,28 @@ fun SplashScreen(
         showTagline = true,
         logoSize = 56.dp
       )
+
+      Spacer(modifier = Modifier.height(28.dp))
+
+      CircularProgressIndicator(
+        modifier = Modifier.size(24.dp),
+        color = GenziiWhite.copy(alpha = 0.85f),
+        strokeWidth = 2.5.dp
+      )
+
+      Spacer(modifier = Modifier.height(10.dp))
+
+      Text(
+        text = "Restoring secure workspace...",
+        color = GenziiWhite.copy(alpha = 0.75f),
+        fontSize = 12.sp,
+        fontFamily = PoppinsFontFamily,
+        fontWeight = FontWeight.Medium
+      )
     }
 
     Text(
-      text = "Version 1.3.0 (Build 4) • Smart AI & Permissions Release",
+      text = "Version 1.3.0 • Secure Enclave & AI Originality",
       color = GenziiPurpleSoft.copy(alpha = 0.8f),
       fontSize = 11.sp,
       fontFamily = PoppinsFontFamily,
